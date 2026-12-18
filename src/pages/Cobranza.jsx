@@ -1,534 +1,301 @@
-// src/pages/Cobranza.jsx
-import React, { useState, useEffect, useMemo } from 'react';
-import { supabase } from '../lib/supabaseClient';
-import { descargarTodasLasFacturas } from '../utils/pdfFacturas';
+// src/utils/pdfFacturas.js
+import { jsPDF } from 'jspdf';
 
-export default function Cobranza() {
-  const [lecturas, setLecturas] = useState([]);
-  const [busqueda, setBusqueda] = useState('');
-  const [clienteSeleccionado, setClienteSeleccionado] = useState(null);
-  const [facturaSeleccionada, setFacturaSeleccionada] = useState(null);
-  const [montoPago, setMontoPago] = useState('');
-  const [metodoPago, setMetodoPago] = useState('EFECTIVO');
-  const [notas, setNotas] = useState('');
-  const [guardando, setGuardando] = useState(false);
-  const [mensaje, setMensaje] = useState(null);
-  const [reciboGenerado, setReciboGenerado] = useState(null);
+/**
+ * Dibuja una factura dentro de un bloque específico de la página.
+ */
+function dibujarFactura(doc, factura, yOffset = 10) {
+  const margenX = 14;
+  const anchoUtil = 182;
 
-  const cargarPendientes = async () => {
-    const { data, error } = await supabase
-      .from('lecturas')
-      .select(`
-        id,
-        periodo,
-        fecha_lectura,
-        lectura_anterior,
-        lectura_actual,
-        consumo_m3,
-        monto_facturado,
-        estado_pago,
-        observacion,
-        medidores (
-          numero_serie,
-          clientes (id, codigo_contrato, nombre_completo, direccion, sector)
-        ),
-        pagos (monto_pagado)
-      `)
-      .in('estado_pago', ['PENDIENTE', 'PARCIAL'])
-      .order('periodo', { ascending: true });
+  doc.setDrawColor(30, 58, 138);
+  doc.setLineWidth(0.5);
+  doc.rect(margenX, yOffset, anchoUtil, 120);
 
-    if (!error && data) {
-      const conSaldo = data.map((l) => {
-        const totalPagado = (l.pagos || []).reduce((acc, p) => acc + Number(p.monto_pagado), 0);
-        const saldoPendiente = Math.max(0, Number(l.monto_facturado) - totalPagado);
-        return {
-          ...l,
-          total_pagado: totalPagado,
-          saldo_pendiente: Number(saldoPendiente.toFixed(2))
-        };
-      });
-      setLecturas(conSaldo);
-      return conSaldo;
+  // Encabezado
+  doc.setFillColor(29, 78, 216);
+  doc.rect(margenX, yOffset, anchoUtil, 20, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(13);
+  doc.setFont('helvetica', 'bold');
+  doc.text('FACTURA DE SERVICIO DE AGUA', margenX + 6, yOffset + 9);
+
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Comité / Administración de Agua Potable', margenX + 6, yOffset + 15);
+
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`PERÍODO: ${factura.periodo}`, margenX + anchoUtil - 6, yOffset + 9, { align: 'right' });
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`Estado: ${factura.estado_pago}`, margenX + anchoUtil - 6, yOffset + 15, { align: 'right' });
+
+  // Datos del cliente
+  doc.setTextColor(30, 41, 59);
+  let y = yOffset + 29;
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Cliente:', margenX + 6, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(factura.nombre_completo || 'N/A', margenX + 24, y);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Contrato:', margenX + 125, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(factura.codigo_contrato || 'N/A', margenX + 143, y);
+
+  y += 6;
+  doc.setFont('helvetica', 'bold');
+  doc.text('Dirección:', margenX + 6, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text((factura.direccion || 'Sin dirección').slice(0, 55), margenX + 24, y);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Medidor:', margenX + 125, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(factura.numero_serie || 'N/A', margenX + 143, y);
+
+  y += 6;
+  doc.setFont('helvetica', 'bold');
+  doc.text('Sector:', margenX + 6, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(factura.sector || 'Sin sector', margenX + 24, y);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('F. Lectura:', margenX + 125, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(factura.fecha_lectura || '', margenX + 143, y);
+
+  // Tabla de lecturas y consumo
+  y += 10;
+  doc.setFillColor(241, 245, 249);
+  doc.rect(margenX + 6, y, anchoUtil - 12, 9, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text('Lectura Anterior', margenX + 16, y + 6);
+  doc.text('Lectura Actual', margenX + 68, y + 6);
+  doc.text('Consumo (m³)', margenX + 116, y + 6);
+  doc.text('Estado', margenX + 154, y + 6);
+
+  y += 15;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.text(`${factura.lectura_anterior} m³`, margenX + 16, y);
+  doc.text(`${factura.lectura_actual} m³`, margenX + 68, y);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`${factura.consumo_m3} m³`, margenX + 116, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(factura.estado_pago, margenX + 154, y);
+
+  y += 10;
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Observaciones: ${factura.observacion || 'Ninguna'}`, margenX + 6, y);
+
+  // Total a Pagar
+  y += 8;
+  doc.setFillColor(239, 246, 255);
+  doc.setDrawColor(147, 197, 253);
+  doc.rect(margenX + 6, y, anchoUtil - 12, 18, 'FD');
+
+  doc.setTextColor(30, 58, 138);
+  doc.setFontSize(11);
+  doc.setFont('helvetica', 'bold');
+  doc.text('TOTAL FACTURADO:', margenX + 12, y + 11.5);
+
+  doc.setFontSize(15);
+  doc.text(`C$ ${Number(factura.monto_facturado).toFixed(2)}`, margenX + anchoUtil - 12, y + 12, {
+    align: 'right'
+  });
+
+  doc.setTextColor(100, 116, 139);
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'italic');
+  doc.text(
+    'Favor conservar este comprobante. Para consultas o reclamos, preséntelo en oficina.',
+    margenX + anchoUtil / 2,
+    yOffset + 114,
+    { align: 'center' }
+  );
+}
+
+/**
+ * 1. Genera un PDF individual de factura
+ */
+export function descargarFacturaIndividual(factura) {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+  dibujarFactura(doc, factura, 12);
+  doc.save(`Factura_${factura.codigo_contrato}_${factura.periodo}.pdf`);
+}
+
+/**
+ * 2. Genera un solo PDF con TODAS las facturas (2 por hoja tamaño carta)
+ */
+export function descargarTodasLasFacturas(facturas, periodo = '') {
+  if (!facturas || facturas.length === 0) return;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+
+  facturas.forEach((factura, index) => {
+    if (index > 0 && index % 2 === 0) {
+      doc.addPage();
     }
-    return [];
-  };
+    const esSegundaEnHoja = index % 2 === 1;
+    const yOffset = esSegundaEnHoja ? 146 : 12;
 
-  useEffect(() => {
-    cargarPendientes();
-  }, []);
+    dibujarFactura(doc, factura, yOffset);
 
-  // Agrupar las lecturas pendientes por número de contrato
-  const clientesAgrupados = useMemo(() => {
-    const mapa = new Map();
+    if (!esSegundaEnHoja && index + 1 < facturas.length) {
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineDashPattern([2, 2], 0);
+      doc.line(10, 139, 206, 139);
+      doc.setLineDashPattern([], 0);
+    }
+  });
 
-    lecturas.forEach((l) => {
-      const cliente = l.medidores?.clientes;
-      const contrato = cliente?.codigo_contrato || 'SIN-CONTRATO';
+  const sufijo = periodo || new Date().toISOString().slice(0, 7);
+  doc.save(`Facturas_Lote_${sufijo}.pdf`);
+}
 
-      if (!mapa.has(contrato)) {
-        mapa.set(contrato, {
-          id: cliente?.id,
-          codigo_contrato: contrato,
-          nombre_completo: cliente?.nombre_completo || 'Sin nombre',
-          direccion: cliente?.direccion || '',
-          sector: cliente?.sector || '',
-          numero_serie: l.medidores?.numero_serie || 'N/A',
-          saldo_total: 0,
-          facturas: []
-        });
-      }
+/**
+ * Construye el documento PDF del recibo de pago en UNA SOLA HOJA (media carta)
+ */
+function construirReciboDoc(recibo) {
+  // Formato exacto: media hoja carta (216mm x 139mm) -> SIEMPRE 1 hoja
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: [139, 216]
+  });
 
-      const grupo = mapa.get(contrato);
-      grupo.facturas.push(l);
-      grupo.saldo_total = Number((grupo.saldo_total + l.saldo_pendiente).toFixed(2));
-    });
+  const margenX = 12;
+  const anchoUtil = 192;
 
-    return Array.from(mapa.values()).sort((a, b) =>
-      a.codigo_contrato.localeCompare(b.codigo_contrato)
+  // Borde exterior
+  doc.setDrawColor(4, 120, 87); // Verde esmeralda
+  doc.setLineWidth(0.6);
+  doc.rect(margenX, 10, anchoUtil, 118);
+
+  // Encabezado
+  doc.setFillColor(4, 120, 87);
+  doc.rect(margenX, 10, anchoUtil, 22, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(14);
+  doc.setFont('helvetica', 'bold');
+  doc.text('RECIBO OFICIAL DE PAGO', margenX + 6, 20);
+
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Control de Agua Potable — Comprobante de Caja', margenX + 6, 27);
+
+  doc.setFontSize(12);
+  doc.setFont('helvetica', 'bold');
+  doc.text(recibo.numeroRecibo || 'REC-000', margenX + anchoUtil - 6, 20, { align: 'right' });
+
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`Fecha: ${recibo.fecha || ''}`, margenX + anchoUtil - 6, 27, { align: 'right' });
+
+  // Datos del cliente y factura
+  doc.setTextColor(30, 41, 59);
+  let y = 43;
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Recibimos de:', margenX + 6, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(recibo.cliente || 'N/A', margenX + 34, y);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Contrato:', margenX + 135, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(recibo.contrato || 'N/A', margenX + 155, y);
+
+  y += 9;
+  doc.setFont('helvetica', 'bold');
+  doc.text('Período:', margenX + 6, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(recibo.periodo || 'N/A', margenX + 34, y);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Consumo:', margenX + 75, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`${recibo.consumo ?? 0} m³`, margenX + 96, y);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Método:', margenX + 135, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(recibo.metodoPago || 'EFECTIVO', margenX + 155, y);
+
+  if (recibo.notas) {
+    y += 8;
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Notas: ${recibo.notas.slice(0, 95)}`, margenX + 6, y);
+  }
+
+  // Caja destacada de monto pagado
+  y = 70;
+  doc.setFillColor(236, 253, 245);
+  doc.setDrawColor(110, 231, 183);
+  doc.rect(margenX + 6, y, anchoUtil - 12, 22, 'FD');
+
+  doc.setTextColor(6, 95, 70);
+  doc.setFontSize(12);
+  doc.setFont('helvetica', 'bold');
+  doc.text('MONTO PAGADO:', margenX + 12, y + 13.5);
+
+  doc.setFontSize(17);
+  doc.text(`C$ ${Number(recibo.montoPagado || 0).toFixed(2)}`, margenX + anchoUtil - 12, y + 14, {
+    align: 'right'
+  });
+
+  // Saldo restante si viene informado
+  if (recibo.saldoRestante !== undefined && recibo.saldoRestante !== null) {
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Saldo restante del período: C$ ${Number(recibo.saldoRestante).toFixed(2)}`,
+      margenX + anchoUtil - 6,
+      y + 29,
+      { align: 'right' }
     );
-  }, [lecturas]);
+  }
 
-  // Filtrar clientes por búsqueda
-  const clientesFiltrados = useMemo(() => {
-    const q = busqueda.toLowerCase().trim();
-    if (!q) return clientesAgrupados;
-    return clientesAgrupados.filter(
-      (c) =>
-        c.nombre_completo.toLowerCase().includes(q) ||
-        c.codigo_contrato.toLowerCase().includes(q) ||
-        c.numero_serie.toLowerCase().includes(q)
-    );
-  }, [clientesAgrupados, busqueda]);
+  // Línea de firma y pie
+  doc.setDrawColor(148, 163, 184);
+  doc.line(margenX + 6, 114, margenX + 70, 114);
+  doc.setTextColor(100, 116, 139);
+  doc.setFontSize(8);
+  doc.text('Firma / Sello de Caja', margenX + 20, 119);
 
-  // Mantener sincronizado el cliente abierto con los datos más recientes
-  const clienteActual = useMemo(() => {
-    if (!clienteSeleccionado) return null;
-    return (
-      clientesAgrupados.find(
-        (c) => c.codigo_contrato === clienteSeleccionado.codigo_contrato
-      ) || null
-    );
-  }, [clientesAgrupados, clienteSeleccionado]);
-
-  const handleSeleccionarFactura = (factura) => {
-    setFacturaSeleccionada(factura);
-    setMontoPago(factura.saldo_pendiente.toFixed(2));
-    setMetodoPago('EFECTIVO');
-    setNotas('');
-    setMensaje(null);
-  };
-
-  const handleDescargarLote = () => {
-    const facturasParaPdf = clientesFiltrados.flatMap((c) => c.facturas);
-    const formateadas = facturasParaPdf.map((l) => ({
-      periodo: l.periodo,
-      fecha_lectura: l.fecha_lectura || '',
-      lectura_anterior: l.lectura_anterior,
-      lectura_actual: l.lectura_actual,
-      consumo_m3: l.consumo_m3,
-      monto_facturado: l.monto_facturado,
-      estado_pago: l.estado_pago,
-      observacion: l.observacion || '',
-      nombre_completo: l.medidores?.clientes?.nombre_completo,
-      codigo_contrato: l.medidores?.clientes?.codigo_contrato,
-      direccion: l.medidores?.clientes?.direccion,
-      sector: l.medidores?.clientes?.sector,
-      numero_serie: l.medidores?.numero_serie
-    }));
-    descargarTodasLasFacturas(formateadas);
-  };
-
-  const handleCobrar = async (e) => {
-    e.preventDefault();
-    if (!facturaSeleccionada) return;
-
-    const monto = parseFloat(montoPago);
-    if (isNaN(monto) || monto <= 0) {
-      setMensaje({ tipo: 'error', texto: 'Ingresa un monto válido mayor a 0.' });
-      return;
-    }
-    if (monto > facturaSeleccionada.saldo_pendiente) {
-      setMensaje({
-        tipo: 'error',
-        texto: `El monto supera el saldo pendiente (C$ ${facturaSeleccionada.saldo_pendiente.toFixed(2)}).`
-      });
-      return;
-    }
-
-    setGuardando(true);
-    setMensaje(null);
-
-    const numeroRecibo = `REC-${Date.now().toString().slice(-6)}`;
-    const cliente = facturaSeleccionada.medidores?.clientes;
-
-    const { error: errorPago } = await supabase.from('pagos').insert([
-      {
-        lectura_id: facturaSeleccionada.id,
-        cliente_id: cliente?.id,
-        numero_recibo: numeroRecibo,
-        monto_pagado: monto,
-        metodo_pago: metodoPago,
-        notas: notas.trim() || null
-      }
-    ]);
-
-    if (errorPago) {
-      setGuardando(false);
-      setMensaje({ tipo: 'error', texto: `Error al registrar pago: ${errorPago.message}` });
-      return;
-    }
-
-    const nuevoSaldo = Number((facturaSeleccionada.saldo_pendiente - monto).toFixed(2));
-    const nuevoEstado = nuevoSaldo <= 0 ? 'PAGADO' : 'PARCIAL';
-
-    const { error: errorUpdate } = await supabase
-      .from('lecturas')
-      .update({ estado_pago: nuevoEstado })
-      .eq('id', facturaSeleccionada.id);
-
-    setGuardando(false);
-
-    if (errorUpdate) {
-      setMensaje({
-        tipo: 'error',
-        texto: `Pago guardado, pero no se actualizó el estado: ${errorUpdate.message}`
-      });
-      return;
-    }
-
-    setReciboGenerado({
-      numeroRecibo,
-      fecha: new Date().toLocaleString('es-NI'),
-      cliente: cliente?.nombre_completo,
-      contrato: cliente?.codigo_contrato,
-      periodo: facturaSeleccionada.periodo,
-      consumo: facturaSeleccionada.consumo_m3,
-      montoPagado: monto,
-      saldoRestante: nuevoSaldo,
-      metodoPago
-    });
-
-    setFacturaSeleccionada(null);
-    await cargarPendientes();
-  };
-
-  const handleVolver = () => {
-    if (reciboGenerado) {
-      setReciboGenerado(null);
-      if (!clienteActual) setClienteSeleccionado(null);
-    } else if (facturaSeleccionada) {
-      setFacturaSeleccionada(null);
-      setMensaje(null);
-    } else if (clienteSeleccionado) {
-      setClienteSeleccionado(null);
-    }
-  };
-
-  const totalFacturasFiltradas = clientesFiltrados.reduce(
-    (acc, c) => acc + c.facturas.length,
-    0
+  doc.setFont('helvetica', 'italic');
+  doc.text(
+    'Gracias por su pago puntual. Conserve este recibo como comprobante.',
+    margenX + anchoUtil - 6,
+    119,
+    { align: 'right' }
   );
 
-  return (
-    <div className="min-h-screen bg-slate-100 text-slate-800 pb-10">
-      <header className="bg-emerald-700 text-white px-4 py-4 shadow-md sticky top-0 z-10">
-        <div className="max-w-lg mx-auto flex justify-between items-center">
-          <div>
-            <h1 className="text-lg font-bold">Cobranza y Recibos</h1>
-            <p className="text-xs text-emerald-100">
-              {!clienteSeleccionado && 'Clientes con saldo pendiente'}
-              {clienteSeleccionado && !facturaSeleccionada && !reciboGenerado && `Contrato ${clienteSeleccionado.codigo_contrato}`}
-              {facturaSeleccionada && `Cobro período ${facturaSeleccionada.periodo}`}
-              {reciboGenerado && 'Comprobante de pago'}
-            </p>
-          </div>
-          {(clienteSeleccionado || facturaSeleccionada || reciboGenerado) && (
-            <button
-              onClick={handleVolver}
-              className="text-sm bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded-lg transition"
-            >
-              ← Volver
-            </button>
-          )}
-        </div>
-      </header>
+  return doc;
+}
 
-      <main className="max-w-lg mx-auto p-4">
-        {reciboGenerado ? (
-          /* VISTA 4: Recibo generado */
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
-            <div className="text-center border-b border-dashed border-slate-300 pb-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-600">
-                Comprobante de Pago
-              </p>
-              <h2 className="text-2xl font-mono font-bold text-slate-900 mt-1">
-                {reciboGenerado.numeroRecibo}
-              </h2>
-              <p className="text-xs text-slate-500 mt-1">{reciboGenerado.fecha}</p>
-            </div>
+/**
+ * 3. Abre el recibo PDF en una pestaña nueva para verlo o imprimirlo (1 sola hoja)
+ */
+export function verReciboPDF(recibo) {
+  const doc = construirReciboDoc(recibo);
+  const blobUrl = doc.output('bloburl');
+  window.open(blobUrl, '_blank');
+}
 
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Cliente:</span>
-                <span className="font-semibold text-right">{reciboGenerado.cliente}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Contrato:</span>
-                <span className="font-mono">{reciboGenerado.contrato}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Período:</span>
-                <span>{reciboGenerado.periodo}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Consumo:</span>
-                <span>{reciboGenerado.consumo} m³</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Método de pago:</span>
-                <span>{reciboGenerado.metodoPago}</span>
-              </div>
-            </div>
-
-            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-1">
-              <div className="flex justify-between text-base font-bold text-emerald-800">
-                <span>Monto Pagado:</span>
-                <span>C$ {reciboGenerado.montoPagado.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-xs text-emerald-700">
-                <span>Saldo Restante (este mes):</span>
-                <span>C$ {reciboGenerado.saldoRestante.toFixed(2)}</span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-2 print:hidden">
-              <button
-                onClick={() => window.print()}
-                className="bg-slate-800 hover:bg-slate-900 text-white font-semibold py-3 rounded-xl text-sm transition"
-              >
-                Imprimir / PDF
-              </button>
-              <button
-                onClick={() => {
-                  setReciboGenerado(null);
-                  if (!clienteActual) setClienteSeleccionado(null);
-                }}
-                className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 rounded-xl text-sm transition"
-              >
-                {clienteActual ? 'Ver otras facturas' : 'Finalizar'}
-              </button>
-            </div>
-          </div>
-        ) : facturaSeleccionada ? (
-          /* VISTA 3: Formulario de cobro de la factura elegida */
-          <form
-            onSubmit={handleCobrar}
-            className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5"
-          >
-            <div className="border-b border-slate-100 pb-4">
-              <span className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
-                {facturaSeleccionada.medidores?.clientes?.codigo_contrato} · Período{' '}
-                {facturaSeleccionada.periodo}
-              </span>
-              <h2 className="text-xl font-bold text-slate-900 mt-1">
-                {facturaSeleccionada.medidores?.clientes?.nombre_completo}
-              </h2>
-              <p className="text-sm text-slate-500">
-                Consumo: {facturaSeleccionada.consumo_m3} m³
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-sm">
-              <div>
-                <p className="text-xs text-slate-500">Total Facturado</p>
-                <p className="font-mono font-bold text-slate-800">
-                  C$ {Number(facturaSeleccionada.monto_facturado).toFixed(2)}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="text-xs text-slate-500">Saldo Pendiente</p>
-                <p className="font-mono font-bold text-emerald-700">
-                  C$ {facturaSeleccionada.saldo_pendiente.toFixed(2)}
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Monto a Cobrar (C$)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                required
-                value={montoPago}
-                onChange={(e) => setMontoPago(e.target.value)}
-                className="w-full text-2xl font-mono font-bold px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Método de Pago
-              </label>
-              <select
-                value={metodoPago}
-                onChange={(e) => setMetodoPago(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                <option value="EFECTIVO">Efectivo</option>
-                <option value="TRANSFERENCIA">Transferencia</option>
-                <option value="OTRO">Otro</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Notas (opcional)
-              </label>
-              <textarea
-                rows={2}
-                placeholder="Ej: Pagado por familiar, referencia bancaria..."
-                value={notas}
-                onChange={(e) => setNotas(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
-              />
-            </div>
-
-            {mensaje && (
-              <div className="p-3 rounded-xl text-sm font-medium bg-red-50 text-red-700 border border-red-200">
-                {mensaje.texto}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={guardando}
-              className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold py-3.5 rounded-xl shadow transition text-base"
-            >
-              {guardando ? 'Registrando...' : 'Registrar Pago'}
-            </button>
-          </form>
-        ) : clienteActual ? (
-          /* VISTA 2: Facturas pendientes del cliente seleccionado */
-          <div className="space-y-4">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-              <div className="flex justify-between items-start">
-                <div>
-                  <span className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
-                    {clienteActual.codigo_contrato} · Medidor {clienteActual.numero_serie}
-                  </span>
-                  <h2 className="text-lg font-bold text-slate-900 mt-0.5">
-                    {clienteActual.nombre_completo}
-                  </h2>
-                  <p className="text-xs text-slate-500">{clienteActual.sector || clienteActual.direccion}</p>
-                </div>
-                <div className="text-right">
-                  <span className="text-[11px] text-slate-400 block">Deuda Total</span>
-                  <span className="font-mono font-bold text-lg text-rose-600">
-                    C$ {clienteActual.saldo_total.toFixed(2)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
-              Facturas pendientes ({clienteActual.facturas.length})
-            </h3>
-
-            <div className="space-y-2.5">
-              {clienteActual.facturas.map((l) => (
-                <button
-                  key={l.id}
-                  onClick={() => handleSeleccionarFactura(l)}
-                  className="w-full text-left p-4 rounded-xl border border-slate-200 bg-white shadow-sm hover:border-emerald-400 active:scale-[0.99] transition flex justify-between items-center"
-                >
-                  <div>
-                    <p className="font-bold text-slate-900">Período {l.periodo}</p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Consumo: {l.consumo_m3} m³ · Facturado: C$ {Number(l.monto_facturado).toFixed(2)}
-                    </p>
-                    <span
-                      className={`inline-block mt-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-full ${
-                        l.estado_pago === 'PARCIAL'
-                          ? 'bg-amber-100 text-amber-700'
-                          : 'bg-rose-100 text-rose-700'
-                      }`}
-                    >
-                      {l.estado_pago}
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-xs text-slate-400 block">Pendiente</span>
-                    <span className="font-mono font-bold text-emerald-700">
-                      C$ {l.saldo_pendiente.toFixed(2)}
-                    </span>
-                    <span className="text-[11px] font-semibold text-emerald-600 block mt-0.5">
-                      Cobrar →
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          /* VISTA 1: Lista unificada de clientes por número de contrato */
-          <div className="space-y-4">
-            <button
-              onClick={handleDescargarLote}
-              disabled={totalFacturasFiltradas === 0}
-              className="w-full bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white font-semibold py-2.5 rounded-xl text-sm shadow-sm transition"
-            >
-              Descargar Todas las Facturas ({totalFacturasFiltradas}) — PDF 2 por hoja
-            </button>
-
-            <input
-              type="text"
-              placeholder="Buscar por nombre, contrato o medidor..."
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl border border-slate-300 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
-            />
-
-            <div className="space-y-2.5">
-              {clientesFiltrados.map((c) => (
-                <button
-                  key={c.codigo_contrato}
-                  onClick={() => setClienteSeleccionado(c)}
-                  className="w-full text-left p-4 rounded-xl border border-slate-200 bg-white shadow-sm hover:border-emerald-400 active:scale-[0.99] transition flex justify-between items-center"
-                >
-                  <div>
-                    <p className="font-semibold text-slate-900">{c.nombre_completo}</p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Contrato: <span className="font-mono font-semibold">{c.codigo_contrato}</span> · Medidor: {c.numero_serie}
-                    </p>
-                    <span className="inline-block mt-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-rose-50 text-rose-700 border border-rose-200">
-                      {c.facturas.length}{' '}
-                      {c.facturas.length === 1 ? 'factura pendiente' : 'facturas pendientes'}
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-xs text-slate-400 block">Deuda Total</span>
-                    <span className="font-mono font-bold text-slate-900">
-                      C$ {c.saldo_total.toFixed(2)}
-                    </span>
-                    <span className="text-[11px] font-semibold text-emerald-600 block mt-0.5">
-                      Abrir →
-                    </span>
-                  </div>
-                </button>
-              ))}
-
-              {clientesFiltrados.length === 0 && (
-                <p className="text-center text-slate-500 py-8 text-sm">
-                  No hay clientes con facturas pendientes.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-      </main>
-    </div>
-  );
+/**
+ * 4. Descarga el recibo PDF directamente
+ */
+export function descargarReciboPDF(recibo) {
+  const doc = construirReciboDoc(recibo);
+  const nombre = `Recibo_${recibo.numeroRecibo || 'pago'}.pdf`;
+  doc.save(nombre);
 }
