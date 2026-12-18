@@ -1,0 +1,401 @@
+// src/pages/Cobranza.jsx
+import React, { useState, useEffect, useMemo } from 'react';
+import { supabase } from '../lib/supabaseClient';
+import { descargarTodasLasFacturas } from '../utils/pdfFacturas';
+
+export default function Cobranza() {
+  const [lecturas, setLecturas] = useState([]);
+  const [busqueda, setBusqueda] = useState('');
+  const [seleccionada, setSeleccionada] = useState(null);
+  const [montoPago, setMontoPago] = useState('');
+  const [metodoPago, setMetodoPago] = useState('EFECTIVO');
+  const [notas, setNotas] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const [mensaje, setMensaje] = useState(null);
+  const [reciboGenerado, setReciboGenerado] = useState(null);
+
+  const cargarPendientes = async () => {
+    const { data, error } = await supabase
+      .from('lecturas')
+      .select(`
+        id,
+        periodo,
+        fecha_lectura,
+        lectura_anterior,
+        lectura_actual,
+        consumo_m3,
+        monto_facturado,
+        estado_pago,
+        observacion,
+        medidores (
+          numero_serie,
+          clientes (id, codigo_contrato, nombre_completo, direccion, sector)
+        ),
+        pagos (monto_pagado)
+      `)
+      .in('estado_pago', ['PENDIENTE', 'PARCIAL'])
+      .order('creado_en', { ascending: false });
+
+    if (!error && data) {
+      const conSaldo = data.map((l) => {
+        const totalPagado = (l.pagos || []).reduce((acc, p) => acc + Number(p.monto_pagado), 0);
+        const saldoPendiente = Math.max(0, Number(l.monto_facturado) - totalPagado);
+        return {
+          ...l,
+          total_pagado: totalPagado,
+          saldo_pendiente: Number(saldoPendiente.toFixed(2))
+        };
+      });
+      setLecturas(conSaldo);
+    }
+  };
+
+  useEffect(() => {
+    cargarPendientes();
+  }, []);
+
+  const filtradas = useMemo(() => {
+    const q = busqueda.toLowerCase().trim();
+    if (!q) return lecturas;
+    return lecturas.filter((l) => {
+      const cliente = l.medidores?.clientes;
+      return (
+        cliente?.nombre_completo.toLowerCase().includes(q) ||
+        cliente?.codigo_contrato.toLowerCase().includes(q) ||
+        l.medidores?.numero_serie.toLowerCase().includes(q)
+      );
+    });
+  }, [lecturas, busqueda]);
+
+  const handleSeleccionar = (lectura) => {
+    setSeleccionada(lectura);
+    setMontoPago(lectura.saldo_pendiente.toFixed(2));
+    setMetodoPago('EFECTIVO');
+    setNotas('');
+    setMensaje(null);
+  };
+
+  const handleDescargarLote = () => {
+    const formateadas = filtradas.map((l) => ({
+      periodo: l.periodo,
+      fecha_lectura: l.fecha_lectura || '',
+      lectura_anterior: l.lectura_anterior,
+      lectura_actual: l.lectura_actual,
+      consumo_m3: l.consumo_m3,
+      monto_facturado: l.monto_facturado,
+      estado_pago: l.estado_pago,
+      observacion: l.observacion || '',
+      nombre_completo: l.medidores?.clientes?.nombre_completo,
+      codigo_contrato: l.medidores?.clientes?.codigo_contrato,
+      direccion: l.medidores?.clientes?.direccion,
+      sector: l.medidores?.clientes?.sector,
+      numero_serie: l.medidores?.numero_serie
+    }));
+    descargarTodasLasFacturas(formateadas);
+  };
+
+  const handleCobrar = async (e) => {
+    e.preventDefault();
+    if (!seleccionada) return;
+
+    const monto = parseFloat(montoPago);
+    if (isNaN(monto) || monto <= 0) {
+      setMensaje({ tipo: 'error', texto: 'Ingresa un monto válido mayor a 0.' });
+      return;
+    }
+    if (monto > seleccionada.saldo_pendiente) {
+      setMensaje({
+        tipo: 'error',
+        texto: `El monto supera el saldo pendiente (C$ ${seleccionada.saldo_pendiente.toFixed(2)}).`
+      });
+      return;
+    }
+
+    setGuardando(true);
+    setMensaje(null);
+
+    const numeroRecibo = `REC-${Date.now().toString().slice(-6)}`;
+    const cliente = seleccionada.medidores?.clientes;
+
+    const { error: errorPago } = await supabase.from('pagos').insert([
+      {
+        lectura_id: seleccionada.id,
+        cliente_id: cliente?.id,
+        numero_recibo: numeroRecibo,
+        monto_pagado: monto,
+        metodo_pago: metodoPago,
+        notas: notas.trim() || null
+      }
+    ]);
+
+    if (errorPago) {
+      setGuardando(false);
+      setMensaje({ tipo: 'error', texto: `Error al registrar pago: ${errorPago.message}` });
+      return;
+    }
+
+    const nuevoSaldo = Number((seleccionada.saldo_pendiente - monto).toFixed(2));
+    const nuevoEstado = nuevoSaldo <= 0 ? 'PAGADO' : 'PARCIAL';
+
+    const { error: errorUpdate } = await supabase
+      .from('lecturas')
+      .update({ estado_pago: nuevoEstado })
+      .eq('id', seleccionada.id);
+
+    setGuardando(false);
+
+    if (errorUpdate) {
+      setMensaje({
+        tipo: 'error',
+        texto: `Pago guardado, pero no se actualizó el estado: ${errorUpdate.message}`
+      });
+      return;
+    }
+
+    setReciboGenerado({
+      numeroRecibo,
+      fecha: new Date().toLocaleString('es-NI'),
+      cliente: cliente?.nombre_completo,
+      contrato: cliente?.codigo_contrato,
+      periodo: seleccionada.periodo,
+      consumo: seleccionada.consumo_m3,
+      montoPagado: monto,
+      saldoRestante: nuevoSaldo,
+      metodoPago
+    });
+
+    setSeleccionada(null);
+    cargarPendientes();
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-100 text-slate-800 pb-10">
+      <header className="bg-emerald-700 text-white px-4 py-4 shadow-md sticky top-0 z-10">
+        <div className="max-w-lg mx-auto flex justify-between items-center">
+          <div>
+            <h1 className="text-lg font-bold">Cobranza y Recibos</h1>
+            <p className="text-xs text-emerald-100">Cuentas pendientes de pago</p>
+          </div>
+          {(seleccionada || reciboGenerado) && (
+            <button
+              onClick={() => {
+                setSeleccionada(null);
+                setReciboGenerado(null);
+              }}
+              className="text-sm bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded-lg transition"
+            >
+              ← Volver
+            </button>
+          )}
+        </div>
+      </header>
+
+      <main className="max-w-lg mx-auto p-4">
+        {reciboGenerado ? (
+          /* VISTA 3: Recibo generado */
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+            <div className="text-center border-b border-dashed border-slate-300 pb-4">
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-600">Comprobante de Pago</p>
+              <h2 className="text-2xl font-mono font-bold text-slate-900 mt-1">{reciboGenerado.numeroRecibo}</h2>
+              <p className="text-xs text-slate-500 mt-1">{reciboGenerado.fecha}</p>
+            </div>
+
+            <div className="space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Cliente:</span>
+                <span className="font-semibold text-right">{reciboGenerado.cliente}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Contrato:</span>
+                <span className="font-mono">{reciboGenerado.contrato}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Período:</span>
+                <span>{reciboGenerado.periodo}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Consumo:</span>
+                <span>{reciboGenerado.consumo} m³</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Método de pago:</span>
+                <span>{reciboGenerado.metodoPago}</span>
+              </div>
+            </div>
+
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-1">
+              <div className="flex justify-between text-base font-bold text-emerald-800">
+                <span>Monto Pagado:</span>
+                <span>C$ {reciboGenerado.montoPagado.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-xs text-emerald-700">
+                <span>Saldo Restante:</span>
+                <span>C$ {reciboGenerado.saldoRestante.toFixed(2)}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-2 print:hidden">
+              <button
+                onClick={() => window.print()}
+                className="bg-slate-800 hover:bg-slate-900 text-white font-semibold py-3 rounded-xl text-sm transition"
+              >
+                Imprimir / PDF
+              </button>
+              <button
+                onClick={() => setReciboGenerado(null)}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 rounded-xl text-sm transition"
+              >
+                Nuevo Cobro
+              </button>
+            </div>
+          </div>
+        ) : !seleccionada ? (
+          /* VISTA 1: Lista de cuentas pendientes */
+          <div className="space-y-4">
+            <button
+              onClick={handleDescargarLote}
+              disabled={filtradas.length === 0}
+              className="w-full bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white font-semibold py-2.5 rounded-xl text-sm shadow-sm transition"
+            >
+              Descargar Todas las Facturas ({filtradas.length}) — PDF 2 por hoja
+            </button>
+
+            <input
+              type="text"
+              placeholder="Buscar por nombre, contrato o medidor..."
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              className="w-full px-4 py-3 rounded-xl border border-slate-300 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+            />
+
+            <div className="space-y-2.5">
+              {filtradas.map((l) => {
+                const cliente = l.medidores?.clientes;
+                return (
+                  <button
+                    key={l.id}
+                    onClick={() => handleSeleccionar(l)}
+                    className="w-full text-left p-4 rounded-xl border border-slate-200 bg-white shadow-sm hover:border-emerald-400 active:scale-[0.99] transition flex justify-between items-center"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">{cliente?.nombre_completo}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {cliente?.codigo_contrato} · Período {l.periodo} · {l.consumo_m3} m³
+                      </p>
+                      <span
+                        className={`inline-block mt-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-full ${
+                          l.estado_pago === 'PARCIAL'
+                            ? 'bg-amber-100 text-amber-700'
+                            : 'bg-rose-100 text-rose-700'
+                        }`}
+                      >
+                        {l.estado_pago}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-xs text-slate-400 block">Saldo</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        C$ {l.saldo_pendiente.toFixed(2)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {filtradas.length === 0 && (
+                <p className="text-center text-slate-500 py-8 text-sm">
+                  No hay cuentas pendientes de cobro.
+                </p>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* VISTA 2: Formulario de cobro */
+          <form onSubmit={handleCobrar} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5">
+            <div className="border-b border-slate-100 pb-4">
+              <span className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
+                {seleccionada.medidores?.clientes?.codigo_contrato} · Período {seleccionada.periodo}
+              </span>
+              <h2 className="text-xl font-bold text-slate-900 mt-1">
+                {seleccionada.medidores?.clientes?.nombre_completo}
+              </h2>
+              <p className="text-sm text-slate-500">Consumo: {seleccionada.consumo_m3} m³</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-sm">
+              <div>
+                <p className="text-xs text-slate-500">Total Facturado</p>
+                <p className="font-mono font-bold text-slate-800">
+                  C$ {Number(seleccionada.monto_facturado).toFixed(2)}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs text-slate-500">Saldo Pendiente</p>
+                <p className="font-mono font-bold text-emerald-700">
+                  C$ {seleccionada.saldo_pendiente.toFixed(2)}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Monto a Cobrar (C$)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                inputMode="decimal"
+                required
+                value={montoPago}
+                onChange={(e) => setMontoPago(e.target.value)}
+                className="w-full text-2xl font-mono font-bold px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Método de Pago
+              </label>
+              <select
+                value={metodoPago}
+                onChange={(e) => setMetodoPago(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="EFECTIVO">Efectivo</option>
+                <option value="TRANSFERENCIA">Transferencia</option>
+                <option value="OTRO">Otro</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Notas (opcional)
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Ej: Pagado por familiar, referencia bancaria..."
+                value={notas}
+                onChange={(e) => setNotas(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
+              />
+            </div>
+
+            {mensaje && (
+              <div className="p-3 rounded-xl text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+                {mensaje.texto}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={guardando}
+              className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold py-3.5 rounded-xl shadow transition text-base"
+            >
+              {guardando ? 'Registrando...' : 'Registrar Pago'}
+            </button>
+          </form>
+        )}
+      </main>
+    </div>
+  );
+}
