@@ -5,6 +5,7 @@ import Login from './pages/Login'
 import RegistroLecturas from './pages/RegistroLecturas'
 import Cobranza from './pages/Cobranza'
 import Clientes from './pages/Clientes'
+import AdminAjustes from './pages/AdminAjustes'
 
 function App() {
   const [session, setSession] = useState(null)
@@ -96,14 +97,15 @@ function App() {
       {vista === 'lecturas' && (esAdmin || esLecturista) && <RegistroLecturas />}
       {vista === 'cobranza' && (esAdmin || esCaja) && <Cobranza />}
       {vista === 'clientes' && esAdmin && <Clientes />}
+      {vista === 'ajustes' && esAdmin && <AdminAjustes />}
 
       {/* Barra inferior según rol */}
       <nav className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 shadow-lg z-20 print:hidden">
-        <div className={`max-w-lg mx-auto grid ${esAdmin ? 'grid-cols-4' : 'grid-cols-2'}`}>
+        <div className={`max-w-lg mx-auto grid ${esAdmin ? 'grid-cols-5' : 'grid-cols-2'}`}>
           {(esAdmin || esLecturista) && (
             <button
               onClick={() => setVista('lecturas')}
-              className={`py-3 text-xs sm:text-sm font-semibold transition ${
+              className={`py-3 text-xs font-semibold transition ${
                 vista === 'lecturas'
                   ? 'text-blue-700 border-t-2 border-blue-700 bg-blue-50/50'
                   : 'text-slate-500 hover:text-slate-700'
@@ -116,7 +118,7 @@ function App() {
           {(esAdmin || esCaja) && (
             <button
               onClick={() => setVista('cobranza')}
-              className={`py-3 text-xs sm:text-sm font-semibold transition ${
+              className={`py-3 text-xs font-semibold transition ${
                 vista === 'cobranza'
                   ? 'text-emerald-700 border-t-2 border-emerald-700 bg-emerald-50/50'
                   : 'text-slate-500 hover:text-slate-700'
@@ -129,7 +131,7 @@ function App() {
           {esAdmin && (
             <button
               onClick={() => setVista('clientes')}
-              className={`py-3 text-xs sm:text-sm font-semibold transition ${
+              className={`py-3 text-xs font-semibold transition ${
                 vista === 'clientes'
                   ? 'text-slate-900 border-t-2 border-slate-800 bg-slate-100/80'
                   : 'text-slate-500 hover:text-slate-700'
@@ -139,11 +141,24 @@ function App() {
             </button>
           )}
 
+          {esAdmin && (
+            <button
+              onClick={() => setVista('ajustes')}
+              className={`py-3 text-xs font-semibold transition ${
+                vista === 'ajustes'
+                  ? 'text-amber-700 border-t-2 border-amber-600 bg-amber-50/60'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Ajustes
+            </button>
+          )}
+
           <button
             onClick={handleLogout}
-            className="py-3 text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 transition"
+            className="py-3 text-xs font-semibold text-rose-600 hover:bg-rose-50 transition"
           >
-            Salir ({perfil.rol})
+            Salir
           </button>
         </div>
       </nav>
