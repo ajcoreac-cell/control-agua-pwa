@@ -154,4 +154,165 @@ export function descargarTodasLasFacturas(facturas, periodo = '') {
     }
   });
 
-  const sufijo = periodo || new Date().
+  const sufijo = periodo || new Date().toISOString().slice(0, 7);
+  doc.save(`Facturas_Lote_${sufijo}.pdf`);
+}
+
+/**
+ * Construye el recibo de pago en formato TICKET TÉRMICO (80mm de ancho)
+ * Blanco y negro puro, fuente courier, una sola tirilla continua.
+ */
+function construirReciboDoc(recibo) {
+  const anchoTicket = 80; // Cambia a 58 si tu impresora es de 58mm
+  const margen = 5;
+  const anchoUtil = anchoTicket - margen * 2;
+  const centro = anchoTicket / 2;
+
+  // Altura base estimada (se ajusta según si trae notas o saldo restante)
+  const tieneNotas = Boolean(recibo.notas);
+  const tieneSaldo = recibo.saldoRestante !== undefined && recibo.saldoRestante !== null;
+  const altoTicket = 128 + (tieneNotas ? 12 : 0) + (tieneSaldo ? 6 : 0);
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [anchoTicket, altoTicket]
+  });
+
+  doc.setTextColor(0, 0, 0);
+  doc.setDrawColor(0, 0, 0);
+  doc.setFont('courier', 'normal');
+
+  const lineaPunteada = (posY) => {
+    doc.setLineDashPattern([1, 1], 0);
+    doc.line(margen, posY, anchoTicket - margen, posY);
+    doc.setLineDashPattern([], 0);
+  };
+
+  let y = 8;
+
+  // Encabezado centrado
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(11);
+  doc.text('CONTROL DE AGUA POTABLE', centro, y, { align: 'center' });
+
+  y += 4.5;
+  doc.setFont('courier', 'normal');
+  doc.setFontSize(8.5);
+  doc.text('COMPROBANTE OFICIAL DE PAGO', centro, y, { align: 'center' });
+
+  y += 4;
+  lineaPunteada(y);
+
+  // Número de recibo y fecha
+  y += 5;
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(10);
+  doc.text(`RECIBO: ${recibo.numeroRecibo || 'REC-000'}`, centro, y, { align: 'center' });
+
+  y += 4.5;
+  doc.setFont('courier', 'normal');
+  doc.setFontSize(8);
+  doc.text(`Fecha: ${recibo.fecha || ''}`, centro, y, { align: 'center' });
+
+  y += 4;
+  lineaPunteada(y);
+
+  // Datos del cliente
+  y += 5;
+  doc.setFontSize(8.5);
+  doc.setFont('courier', 'bold');
+  doc.text('CLIENTE:', margen, y);
+  y += 4;
+  doc.setFont('courier', 'normal');
+  const nombreLineas = doc.splitTextToSize(recibo.cliente || 'N/A', anchoUtil);
+  doc.text(nombreLineas, margen, y);
+  y += nombreLineas.length * 4;
+
+  // Pares clave-valor alineados izquierda / derecha
+  const fila = (etiqueta, valor) => {
+    doc.setFont('courier', 'bold');
+    doc.text(etiqueta, margen, y);
+    doc.setFont('courier', 'normal');
+    doc.text(String(valor), anchoTicket - margen, y, { align: 'right' });
+    y += 4.5;
+  };
+
+  y += 1;
+  fila('CONTRATO:', recibo.contrato || 'N/A');
+  fila('PERIODO:', recibo.periodo || 'N/A');
+  fila('CONSUMO:', `${recibo.consumo ?? 0} m3`);
+  fila('METODO:', recibo.metodoPago || 'EFECTIVO');
+
+  if (tieneNotas) {
+    y += 1;
+    doc.setFont('courier', 'bold');
+    doc.text('NOTAS:', margen, y);
+    y += 3.8;
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(7.5);
+    const notasLineas = doc.splitTextToSize(recibo.notas, anchoUtil);
+    doc.text(notasLineas, margen, y);
+    y += notasLineas.length * 3.5;
+    doc.setFontSize(8.5);
+  }
+
+  y += 1.5;
+  lineaPunteada(y);
+
+  // Total pagado
+  y += 6.5;
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(11);
+  doc.text('PAGADO:', margen, y);
+  doc.text(`C$ ${Number(recibo.montoPagado || 0).toFixed(2)}`, anchoTicket - margen, y, {
+    align: 'right'
+  });
+
+  if (tieneSaldo) {
+    y += 5;
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(8.5);
+    doc.text('SALDO RESTANTE:', margen, y);
+    doc.text(`C$ ${Number(recibo.saldoRestante).toFixed(2)}`, anchoTicket - margen, y, {
+      align: 'right'
+    });
+  }
+
+  y += 5;
+  lineaPunteada(y);
+
+  // Firma
+  y += 12;
+  doc.line(margen + 8, y, anchoTicket - margen - 8, y);
+  y += 3.8;
+  doc.setFont('courier', 'normal');
+  doc.setFontSize(7.5);
+  doc.text('Firma / Sello de Caja', centro, y, { align: 'center' });
+
+  // Pie de ticket
+  y += 7;
+  doc.text('Gracias por su pago puntual.', centro, y, { align: 'center' });
+  y += 3.5;
+  doc.text('Conserve este recibo.', centro, y, { align: 'center' });
+
+  return doc;
+}
+
+/**
+ * 3. Abre el recibo PDF (ticket 80mm) en una pestaña nueva para verlo o imprimirlo
+ */
+export function verReciboPDF(recibo) {
+  const doc = construirReciboDoc(recibo);
+  const blobUrl = doc.output('bloburl');
+  window.open(blobUrl, '_blank');
+}
+
+/**
+ * 4. Descarga el recibo PDF directamente
+ */
+export function descargarReciboPDF(recibo) {
+  const doc = construirReciboDoc(recibo);
+  const nombre = `Recibo_${recibo.numeroRecibo || 'pago'}.pdf`;
+  doc.save(nombre);
+}
