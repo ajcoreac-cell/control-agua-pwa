@@ -58,41 +58,48 @@ export default function RegistroLecturas() {
 
   const cargarDatosIniciales = async () => {
     setCargando(true);
-    const [{ data: dataTarifa }, { data: dataMedidores }] = await Promise.all([
-      supabase.from('tarifas').select('*').eq('id', 1).single(),
-      supabase
-        .from('medidores')
-        .select(`
-          id,
-          numero_serie,
-          marca,
-          clientes (id, codigo_contrato, nombre_completo, direccion, sector),
-          lecturas (lectura_actual, periodo, fecha_lectura)
-        `)
-        .order('numero_serie', { ascending: true })
-    ]);
+    try {
+      const [{ data: dataTarifa }, { data: dataMedidores }] = await Promise.all([
+        supabase.from('tarifas').select('*').eq('id', 1).maybeSingle(),
+        supabase
+          .from('medidores')
+          .select(`
+            id,
+            numero_serie,
+            marca,
+            clientes (id, codigo_contrato, nombre_completo, direccion, sector),
+            lecturas (lectura_actual, periodo, fecha_lectura)
+          `)
+          .order('numero_serie', { ascending: true })
+      ]);
 
-    if (dataTarifa) setTarifa(dataTarifa);
-    if (dataMedidores) {
-      const procesados = dataMedidores.map((m) => {
-        const ordenadas = [...(m.lecturas || [])].sort((a, b) =>
-          (b.periodo || '').localeCompare(a.periodo || '')
-        );
-        const ultima = ordenadas[0] || null;
-        return {
-          ...m,
-          ultima_lectura: ultima ? Number(ultima.lectura_actual) : 0,
-          ultimo_periodo: ultima?.periodo || 'Sin lecturas'
-        };
-      });
-      setMedidores(procesados);
+      if (dataTarifa) setTarifa(dataTarifa);
+      if (dataMedidores) {
+        const procesados = dataMedidores.map((m) => {
+          const listaLecturas = Array.isArray(m.lecturas) ? m.lecturas : [];
+          const ordenadas = [...listaLecturas].sort((a, b) =>
+            (b.periodo || '').localeCompare(a.periodo || '')
+          );
+          const ultima = ordenadas[0] || null;
+          const yaLeidoEstePeriodo = listaLecturas.some((l) => l.periodo === periodo);
+          return {
+            ...m,
+            ultima_lectura: ultima ? Number(ultima.lectura_actual) : 0,
+            ultimo_periodo: ultima?.periodo || 'Sin lecturas',
+            leido_periodo_actual: yaLeidoEstePeriodo
+          };
+        });
+        setMedidores(procesados);
+      }
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: `Error al cargar datos: ${err.message}` });
     }
     setCargando(false);
   };
 
   useEffect(() => {
     cargarDatosIniciales();
-  }, []);
+  }, [periodo]);
 
   const medidoresFiltrados = useMemo(() => {
     const q = busqueda.toLowerCase().trim();
@@ -116,7 +123,6 @@ export default function RegistroLecturas() {
     setMensaje(null);
   };
 
-  // Vista previa en vivo del consumo y del monto (incluyendo cargo fijo si consumo = 0)
   const consumoPrevio = useMemo(() => {
     const act = parseFloat(lecturaActual);
     const ant = Number(lecturaAnterior) || 0;
@@ -150,18 +156,16 @@ export default function RegistroLecturas() {
     setGuardando(true);
     setMensaje(null);
 
-    // Consultar la tarifa más reciente antes de guardar
     const { data: tarifaVigente } = await supabase
       .from('tarifas')
       .select('*')
       .eq('id', 1)
-      .single();
+      .maybeSingle();
 
     const tarifaUsar = tarifaVigente || tarifa;
     const consumo = Number((act - ant).toFixed(2));
     const montoFacturado = calcularMontoFacturado(consumo, tarifaUsar);
 
-    // No se envía consumo_m3 porque es columna generada en PostgreSQL
     const { error } = await supabase.from('lecturas').insert([
       {
         medidor_id: medidorSel.id,
@@ -293,7 +297,6 @@ export default function RegistroLecturas() {
             </div>
           </div>
 
-          {/* Vista previa del cálculo en tiempo real */}
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 space-y-1.5">
             <div className="flex justify-between text-xs text-blue-800">
               <span>Consumo calculado:</span>
@@ -332,13 +335,22 @@ export default function RegistroLecturas() {
         </form>
       ) : (
         <div className="space-y-4">
-          <input
-            type="text"
-            placeholder="Buscar por nombre, contrato, medidor o sector..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            className="w-full px-4 py-3 rounded-xl border border-slate-300 shadow-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-          />
+          <div className="flex gap-2 items-center">
+            <input
+              type="text"
+              placeholder="Buscar por nombre, contrato, medidor o sector..."
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              className="flex-1 px-4 py-3 rounded-xl border border-slate-300 shadow-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+            />
+            <input
+              type="month"
+              value={periodo}
+              onChange={(e) => setPeriodo(e.target.value)}
+              className="px-2.5 py-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+              title="Período a revisar"
+            />
+          </div>
 
           {cargando ? (
             <p className="text-center text-sm text-slate-500 py-8">Cargando medidores...</p>
@@ -348,12 +360,23 @@ export default function RegistroLecturas() {
                 <button
                   key={m.id}
                   onClick={() => seleccionarMedidor(m)}
-                  className="w-full text-left p-4 rounded-xl border border-slate-200 bg-white shadow-sm hover:border-blue-400 active:scale-[0.99] transition flex justify-between items-center"
+                  className={`w-full text-left p-4 rounded-xl border shadow-sm active:scale-[0.99] transition flex justify-between items-center ${
+                    m.leido_periodo_actual
+                      ? 'bg-emerald-50/60 border-emerald-300 hover:border-emerald-400'
+                      : 'bg-white border-slate-200 hover:border-blue-400'
+                  }`}
                 >
                   <div>
-                    <p className="font-semibold text-slate-900 text-sm">
-                      {m.clientes?.nombre_completo || 'Sin cliente'}
-                    </p>
+                    <div className="flex items-center gap-2">
+                      <p className="font-semibold text-slate-900 text-sm">
+                        {m.clientes?.nombre_completo || 'Sin cliente'}
+                      </p>
+                      {m.leido_periodo_actual && (
+                        <span className="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-600 text-white">
+                          Listo
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-slate-500 mt-0.5">
                       <span className="font-mono font-semibold">
                         {m.clientes?.codigo_contrato || 'N/A'}
@@ -369,8 +392,12 @@ export default function RegistroLecturas() {
                     <span className="font-mono font-bold text-slate-900 text-sm">
                       {m.ultima_lectura} m³
                     </span>
-                    <span className="text-[11px] font-semibold text-blue-700 block mt-0.5">
-                      Registrar →
+                    <span
+                      className={`text-[11px] font-semibold block mt-0.5 ${
+                        m.leido_periodo_actual ? 'text-emerald-700' : 'text-blue-700'
+                      }`}
+                    >
+                      {m.leido_periodo_actual ? 'Listo ✓' : 'Registrar →'}
                     </span>
                   </div>
                 </button>
