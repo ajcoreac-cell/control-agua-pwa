@@ -111,7 +111,7 @@ export default function RegistroLecturas() {
   const seleccionarMedidor = (m) => {
     setMedidorSel(m);
     setLecturaAnterior(m.ultima_lectura);
-    setLecturaActual(String(m.ultima_lectura));
+    setLecturaActual(''); // Inicia vacía para que el lecturista la digite
     setObservacion('');
     setMensaje(null);
   };
@@ -270,9 +270,10 @@ export default function RegistroLecturas() {
               <input
                 type="number"
                 step="0.01"
+                readOnly
+                tabIndex={-1}
                 value={lecturaAnterior}
-                onChange={(e) => setLecturaAnterior(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 font-mono font-bold text-base"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-100 text-slate-600 font-mono font-bold text-base cursor-not-allowed"
               />
             </div>
             <div>
@@ -284,6 +285,7 @@ export default function RegistroLecturas() {
                 step="0.01"
                 inputMode="decimal"
                 required
+                placeholder="Ej: 120"
                 value={lecturaActual}
                 onChange={(e) => setLecturaActual(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl border border-blue-400 font-mono font-bold text-base focus:outline-none focus:ring-2 focus:ring-blue-500"
