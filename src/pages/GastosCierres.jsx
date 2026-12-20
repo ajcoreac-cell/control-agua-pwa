@@ -14,6 +14,7 @@ export default function GastosCierres() {
   const [tab, setTab] = useState('gastos'); // 'gastos' | 'cierres'
   const [gastos, setGastos] = useState([]);
   const [cierres, setCierres] = useState([]);
+  const [cierreAbiertoId, setCierreAbiertoId] = useState(null);
 
   // Formulario nuevo gasto
   const [categoria, setCategoria] = useState('INSUMOS');
@@ -27,7 +28,15 @@ export default function GastosCierres() {
   // Cierre de caja
   const [tipoCierre, setTipoCierre] = useState('DIARIO'); // 'DIARIO' | 'MENSUAL'
   const [periodoCierre, setPeriodoCierre] = useState(new Date().toISOString().slice(0, 10));
-  const [resumenCierre, setResumenCierre] = useState({ ingresos: 0, gastos: 0, utilidad: 0 });
+  const [resumenCierre, setResumenCierre] = useState({
+    ingresos: 0,
+    gastos: 0,
+    utilidad: 0,
+    efectivo: 0,
+    transferencia: 0,
+    otro: 0,
+    pagos: []
+  });
   const [notasCierre, setNotasCierre] = useState('');
   const [calculando, setCalculando] = useState(false);
 
@@ -100,32 +109,77 @@ export default function GastosCierres() {
       fin = `${fechaFin}T23:59:59`;
     }
 
-    const [{ data: pagosData }, { data: gastosData }] = await Promise.all([
-      supabase
-        .from('pagos')
-        .select('monto_pagado')
-        .gte('fecha_pago', inicio)
-        .lte('fecha_pago', fin),
-      supabase
-        .from('gastos')
-        .select('monto')
-        .gte('fecha', fechaIni)
-        .lte('fecha', fechaFin)
-    ]);
+    const [{ data: pagosData, error: errPagos }, { data: gastosData, error: errGastos }] =
+      await Promise.all([
+        supabase
+          .from('pagos')
+          .select(`
+            id,
+            numero_recibo,
+            monto_pagado,
+            metodo_pago,
+            fecha_pago,
+            clientes (codigo_contrato, nombre_completo),
+            lecturas (periodo)
+          `)
+          .gte('fecha_pago', inicio)
+          .lte('fecha_pago', fin)
+          .order('fecha_pago', { ascending: false }),
+        supabase
+          .from('gastos')
+          .select('monto')
+          .gte('fecha', fechaIni)
+          .lte('fecha', fechaFin)
+      ]);
 
-    const ingresos = (pagosData || []).reduce((a, p) => a + Number(p.monto_pagado || 0), 0);
+    if (errPagos || errGastos) {
+      setCalculando(false);
+      setMensaje({
+        tipo: 'error',
+        texto: `Error al calcular: ${(errPagos || errGastos).message}`
+      });
+      return;
+    }
+
+    const listaPagos = (pagosData || []).map((p) => ({
+      id: p.id,
+      numero_recibo: p.numero_recibo,
+      monto_pagado: Number(p.monto_pagado || 0),
+      metodo_pago: p.metodo_pago || 'EFECTIVO',
+      fecha_pago: p.fecha_pago,
+      cliente: p.clientes?.nombre_completo || 'Sin nombre',
+      contrato: p.clientes?.codigo_contrato || 'N/A',
+      periodo: p.lecturas?.periodo || 'N/A'
+    }));
+
+    const ingresos = listaPagos.reduce((a, p) => a + p.monto_pagado, 0);
+    const efectivo = listaPagos
+      .filter((p) => p.metodo_pago === 'EFECTIVO')
+      .reduce((a, p) => a + p.monto_pagado, 0);
+    const transferencia = listaPagos
+      .filter((p) => p.metodo_pago === 'TRANSFERENCIA')
+      .reduce((a, p) => a + p.monto_pagado, 0);
+    const otro = listaPagos
+      .filter((p) => p.metodo_pago !== 'EFECTIVO' && p.metodo_pago !== 'TRANSFERENCIA')
+      .reduce((a, p) => a + p.monto_pagado, 0);
+
     const totalG = (gastosData || []).reduce((a, g) => a + Number(g.monto || 0), 0);
 
     setResumenCierre({
       ingresos: Number(ingresos.toFixed(2)),
       gastos: Number(totalG.toFixed(2)),
-      utilidad: Number((ingresos - totalG).toFixed(2))
+      utilidad: Number((ingresos - totalG).toFixed(2)),
+      efectivo: Number(efectivo.toFixed(2)),
+      transferencia: Number(transferencia.toFixed(2)),
+      otro: Number(otro.toFixed(2)),
+      pagos: listaPagos
     });
     setCalculando(false);
   };
 
   const guardarCierre = async () => {
     setGuardando(true);
+    setMensaje(null);
     const periodoGuardar =
       tipoCierre === 'MENSUAL' ? periodoCierre.slice(0, 7) : periodoCierre;
 
@@ -136,7 +190,8 @@ export default function GastosCierres() {
         total_ingresos: resumenCierre.ingresos,
         total_gastos: resumenCierre.gastos,
         utilidad: resumenCierre.utilidad,
-        notas: notasCierre.trim() || null
+        notas: notasCierre.trim() || null,
+        detalle_pagos: resumenCierre.pagos
       }
     ]);
 
@@ -363,6 +418,62 @@ export default function GastosCierres() {
               </div>
             </div>
 
+            {/* Desglose por método de pago */}
+            <div className="grid grid-cols-3 gap-2 text-center bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200 text-[11px]">
+              <div>
+                <p className="text-emerald-700">Efectivo</p>
+                <p className="font-mono font-bold text-emerald-900">
+                  C$ {resumenCierre.efectivo.toFixed(2)}
+                </p>
+              </div>
+              <div>
+                <p className="text-emerald-700">Transfer.</p>
+                <p className="font-mono font-bold text-emerald-900">
+                  C$ {resumenCierre.transferencia.toFixed(2)}
+                </p>
+              </div>
+              <div>
+                <p className="text-emerald-700">Otro</p>
+                <p className="font-mono font-bold text-emerald-900">
+                  C$ {resumenCierre.otro.toFixed(2)}
+                </p>
+              </div>
+            </div>
+
+            {/* Detalle de los pagos incluidos */}
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="bg-slate-100 px-3 py-2 flex justify-between items-center text-[11px] font-bold text-slate-700">
+                <span>Detalle de Pagos ({resumenCierre.pagos.length})</span>
+                <span>C$ {resumenCierre.ingresos.toFixed(2)}</span>
+              </div>
+              <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+                {resumenCierre.pagos.length === 0 ? (
+                  <p className="text-center text-xs text-slate-400 py-4">
+                    Sin pagos en este período. Presiona calcular.
+                  </p>
+                ) : (
+                  resumenCierre.pagos.map((p) => (
+                    <div
+                      key={p.id}
+                      className="px-3 py-2 flex justify-between items-center text-[11px]"
+                    >
+                      <div>
+                        <p className="font-semibold text-slate-800">
+                          {p.numero_recibo} · {p.cliente}
+                        </p>
+                        <p className="text-slate-500">
+                          {p.contrato} · Período {p.periodo} · {p.metodo_pago}
+                        </p>
+                      </div>
+                      <span className="font-mono font-bold text-emerald-700">
+                        C$ {Number(p.monto_pagado).toFixed(2)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
             <textarea
               rows={2}
               placeholder="Notas u observaciones del cierre (opcional)..."
@@ -375,9 +486,9 @@ export default function GastosCierres() {
               type="button"
               onClick={guardarCierre}
               disabled={guardando}
-              className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5 rounded-xl text-xs transition"
+              className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold py-2.5 rounded-xl text-xs transition"
             >
-              Guardar Cierre en Historial
+              {guardando ? 'Guardando...' : 'Guardar Cierre en Historial'}
             </button>
           </div>
 
@@ -385,26 +496,67 @@ export default function GastosCierres() {
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
               Historial de cierres ({cierres.length})
             </h3>
-            {cierres.map((c) => (
-              <div
-                key={c.id}
-                className="p-3 rounded-xl bg-white border border-slate-200 text-xs space-y-1.5"
-              >
-                <div className="flex justify-between">
-                  <span className="font-bold text-slate-900">
-                    {c.tipo} · {c.periodo}
-                  </span>
-                  <span className="font-mono font-bold text-blue-700">
-                    Utilidad: C$ {Number(c.utilidad).toFixed(2)}
-                  </span>
+            {cierres.map((c) => {
+              const detalle = Array.isArray(c.detalle_pagos) ? c.detalle_pagos : [];
+              const abierto = cierreAbiertoId === c.id;
+              return (
+                <div
+                  key={c.id}
+                  className="p-3 rounded-xl bg-white border border-slate-200 text-xs space-y-1.5"
+                >
+                  <div className="flex justify-between">
+                    <span className="font-bold text-slate-900">
+                      {c.tipo} · {c.periodo}
+                    </span>
+                    <span className="font-mono font-bold text-blue-700">
+                      Utilidad: C$ {Number(c.utilidad).toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-500 font-mono text-[11px]">
+                    <span>Ing: C$ {Number(c.total_ingresos).toFixed(2)}</span>
+                    <span>Gastos: C$ {Number(c.total_gastos).toFixed(2)}</span>
+                  </div>
+                  {c.notas && <p className="text-slate-500 italic">{c.notas}</p>}
+
+                  {detalle.length > 0 && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setCierreAbiertoId(abierto ? null : c.id)}
+                        className="text-[11px] font-semibold text-blue-700 hover:underline"
+                      >
+                        {abierto
+                          ? 'Ocultar detalle de pagos ▲'
+                          : `Ver detalle de pagos (${detalle.length}) ▼`}
+                      </button>
+
+                      {abierto && (
+                        <div className="mt-2 bg-slate-50 border border-slate-200 rounded-lg divide-y divide-slate-200 max-h-40 overflow-y-auto">
+                          {detalle.map((p, idx) => (
+                            <div
+                              key={p.id || idx}
+                              className="px-2.5 py-1.5 flex justify-between items-center text-[11px]"
+                            >
+                              <div>
+                                <p className="font-semibold text-slate-800">
+                                  {p.numero_recibo} · {p.cliente}
+                                </p>
+                                <p className="text-slate-500">
+                                  {p.contrato} · {p.metodo_pago}
+                                </p>
+                              </div>
+                              <span className="font-mono font-bold text-emerald-700">
+                                C$ {Number(p.monto_pagado).toFixed(2)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="flex justify-between text-slate-500 font-mono text-[11px]">
-                  <span>Ing: C$ {Number(c.total_ingresos).toFixed(2)}</span>
-                  <span>Gastos: C$ {Number(c.total_gastos).toFixed(2)}</span>
-                </div>
-                {c.notas && <p className="text-slate-500 italic">{c.notas}</p>}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
