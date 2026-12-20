@@ -1,193 +1,231 @@
-// src/App.jsx
-import { useState, useEffect } from 'react'
-import { supabase } from './lib/supabaseClient'
-import Login from './pages/Login'
-import Dashboard from './pages/Dashboard'
-import RegistroLecturas from './pages/RegistroLecturas'
-import Cobranza from './pages/Cobranza'
-import Clientes from './pages/Clientes'
-import AdminAjustes from './pages/AdminAjustes'
-import GastosCierres from './pages/GastosCierres'
+import React, { useEffect, useState, useMemo } from 'react';
+import { supabase } from './supabaseClient';
+import { PROCESOS_COSTURA } from './constants';
+import MedidasView from './components/MedidasView';
+import CotizarView from './components/CotizarView';
+import HistorialReportesView from './components/HistorialReportesView';
+import {
+  LayoutDashboard,
+  Users,
+  Scissors,
+  FileText,
+  ShoppingBag,
+  Calendar,
+  Ruler,
+  PlusCircle,
+  LogOut,
+  Plus,
+  Trash2,
+  Loader2,
+  Menu,
+  X,
+  Search,
+  Pencil,
+  Eye,
+  Bell,
+} from 'lucide-react';
 
-function App() {
-  const [session, setSession] = useState(null)
-  const [perfil, setPerfil] = useState(null)
-  const [cargando, setCargando] = useState(true)
-  const [vista, setVista] = useState('dashboard')
-  const [menuAbierto, setMenuAbierto] = useState(false)
+// =========================================================================
+// 1. PANTALLA DE LOGIN (Supabase Auth)
+// =========================================================================
+function LoginScreen() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError('');
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) setError(error.message);
+    setLoading(false);
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#faf8f5] p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-stone-200 p-8">
+        <div className="text-center mb-8">
+          <h1 className="text-3xl font-serif font-bold text-stone-900 tracking-wide">
+            Daiellas
+          </h1>
+          <p className="text-sm text-stone-500 mt-1">Control de Atelier</p>
+        </div>
+
+        <form onSubmit={handleLogin} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-stone-700 mb-1">
+              Correo electrónico
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="admin@daiellas.com"
+              className="w-full px-3 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-stone-800"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-stone-700 mb-1">
+              Contraseña
+            </label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full px-3 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-stone-800"
+            />
+          </div>
+
+          {error && (
+            <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-2.5">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full bg-stone-900 hover:bg-stone-800 text-white font-medium py-2.5 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+            Iniciar sesión
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// =========================================================================
+// 2. APLICACIÓN PRINCIPAL
+// =========================================================================
+export default function App() {
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Datos desde Supabase
+  const [clientes, setClientes] = useState([]);
+  const [insumos, setInsumos] = useState([]);
+  const [cotizaciones, setCotizaciones] = useState([]);
+  const [productos, setProductos] = useState([]);
+  const [citas, setCitas] = useState([]);
+  const [loadingData, setLoadingData] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      if (session) cargarPerfil(session.user.id)
-      else setCargando(false)
-    })
+      setSession(session);
+      setAuthLoading(false);
+    });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      if (session) cargarPerfil(session.user.id)
-      else {
-        setPerfil(null)
-        setCargando(false)
-      }
-    })
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
 
-    return () => subscription.unsubscribe()
-  }, [])
+    return () => subscription.unsubscribe();
+  }, []);
 
-  const cargarPerfil = async (userId) => {
-    setCargando(true)
-    const { data } = await supabase
-      .from('perfiles')
-      .select('nombre, rol')
-      .eq('id', userId)
-      .single()
+  // TODAS las consultas en orden alfabético
+  const cargarDatos = async () => {
+    if (!session) return;
+    setLoadingData(true);
+    const [cRes, iRes, cotRes, pRes, citRes] = await Promise.all([
+      supabase.from('clientes').select('*').order('nombre', { ascending: true }),
+      supabase.from('insumos').select('*').order('nombre', { ascending: true }),
+      supabase.from('cotizaciones').select('*').order('cliente', { ascending: true }),
+      supabase.from('productos_venta').select('*').order('nombre', { ascending: true }),
+      supabase.from('citas').select('*').order('nombre_cliente', { ascending: true }),
+    ]);
 
-    if (data) {
-      setPerfil(data)
-      setVista('dashboard')
-    }
-    setCargando(false)
-  }
+    if (cRes.data) setClientes(cRes.data);
+    if (iRes.data) setInsumos(iRes.data);
+    if (cotRes.data) setCotizaciones(cotRes.data);
+    if (pRes.data) setProductos(pRes.data);
+    if (citRes.data) setCitas(citRes.data);
+    setLoadingData(false);
+  };
 
-  const handleLogout = async () => {
-    setMenuAbierto(false)
-    await supabase.auth.signOut()
-  }
+  useEffect(() => {
+    cargarDatos();
+  }, [session]);
 
-  const navegar = (nuevaVista) => {
-    setVista(nuevaVista)
-    setMenuAbierto(false)
-  }
-
-  if (cargando) {
+  if (authLoading) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center text-slate-500 text-sm">
-        Cargando...
+      <div className="min-h-screen flex items-center justify-center bg-[#faf8f5]">
+        <Loader2 className="w-6 h-6 animate-spin text-stone-700" />
       </div>
-    )
+    );
   }
 
-  if (!session) return <Login />
+  if (!session) return <LoginScreen />;
 
-  if (!perfil) {
-    return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 text-center space-y-3 max-w-sm">
-          <p className="text-sm text-slate-700 font-medium">
-            Tu usuario no tiene un rol asignado en la tabla <code>perfiles</code>.
-          </p>
-          <button
-            onClick={handleLogout}
-            className="bg-slate-800 text-white text-sm px-4 py-2 rounded-xl"
-          >
-            Cerrar sesión
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  const esAdmin = perfil.rol === 'ADMIN'
-  const esLecturista = perfil.rol === 'LECTURISTA'
-  const esCaja = perfil.rol === 'CAJA'
-
-  const opcionesMenu = [
-    { id: 'dashboard', label: 'Inicio / Dashboard', visible: true },
-    { id: 'lecturas', label: 'Lecturas', visible: esAdmin || esLecturista },
-    { id: 'cobranza', label: 'Cobranza y Recibos', visible: esAdmin || esCaja },
-    { id: 'clientes', label: 'Clientes e Historial', visible: esAdmin },
-    { id: 'gastos', label: 'Gastos y Cierres', visible: esAdmin },
-    { id: 'ajustes', label: 'Tarifario y Notas', visible: esAdmin }
-  ].filter((op) => op.visible)
-
-  const tituloActual = opcionesMenu.find((o) => o.id === vista)?.label || 'Control de Agua'
+  const navItems = [
+    { id: 'dashboard', label: 'Inicio', icon: LayoutDashboard },
+    { id: 'cotizar', label: 'Nueva Cotización', icon: PlusCircle },
+    { id: 'cotizaciones', label: 'Historial y Reportes', icon: FileText },
+    { id: 'medidas', label: 'Medidas', icon: Ruler },
+    { id: 'citas', label: 'Calendario / Citas', icon: Calendar },
+    { id: 'inventario', label: 'Inventario Ventas', icon: ShoppingBag },
+    { id: 'clientes', label: 'Clientes', icon: Users },
+    { id: 'insumos', label: 'Insumos', icon: Scissors },
+  ];
 
   return (
-    <div className="min-h-screen bg-slate-100">
-      {/* Encabezado superior con botón de tres rayas */}
-      <header className="bg-slate-900 text-white px-4 py-3 shadow-md sticky top-0 z-30 print:hidden">
-        <div className="max-w-lg mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setMenuAbierto(true)}
-              aria-label="Abrir menú"
-              className="p-2 -ml-2 rounded-lg hover:bg-slate-800 transition"
-            >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-            <div>
-              <h1 className="text-sm font-bold leading-tight">{tituloActual}</h1>
-              <p className="text-[11px] text-slate-300 leading-tight">
-                {perfil.nombre || 'Usuario'} · {perfil.rol}
-              </p>
-            </div>
-          </div>
-        </div>
+    <div className="min-h-screen bg-[#faf8f5] text-stone-900 flex flex-col md:flex-row">
+      {/* Header móvil (fijo arriba) */}
+      <header className="md:hidden flex items-center justify-between bg-stone-900 text-white px-4 py-3 sticky top-0 z-30 print:hidden">
+        <span className="font-serif text-xl font-bold tracking-wide">Daiellas</span>
+        <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} aria-label="Abrir menú">
+          {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+        </button>
       </header>
 
-      {/* Fondo oscuro + Menú lateral desplegable */}
-      {menuAbierto && (
-        <div className="fixed inset-0 z-40 flex print:hidden">
-          <div
-            className="fixed inset-0 bg-black/50"
-            onClick={() => setMenuAbierto(false)}
-          />
-          <aside className="relative w-72 max-w-[82vw] bg-white h-full shadow-2xl flex flex-col justify-between p-4 z-50">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                <div>
-                  <p className="font-bold text-slate-900 text-sm">Control de Agua PWA</p>
-                  <p className="text-xs text-slate-500">{perfil.rol}</p>
-                </div>
-                <button
-                  onClick={() => setMenuAbierto(false)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 text-sm font-bold"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <nav className="space-y-1">
-                {opcionesMenu.map((op) => (
-                  <button
-                    key={op.id}
-                    onClick={() => navegar(op.id)}
-                    className={`w-full text-left px-3.5 py-3 rounded-xl text-sm font-semibold transition ${
-                      vista === op.id
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {op.label}
-                  </button>
-                ))}
-              </nav>
-            </div>
-
-            <button
-              onClick={handleLogout}
-              className="w-full text-left px-3.5 py-3 rounded-xl text-sm font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 transition"
-            >
-              Cerrar sesión
-            </button>
-          </aside>
-        </div>
+      {/* Fondo oscuro solo en móvil cuando el menú está abierto */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 bg-black/50 z-40 md:hidden print:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
       )}
 
-      {/* Contenido de la vista seleccionada */}
-      <main>
-        {vista === 'dashboard' && <Dashboard perfil={perfil} onNavegar={navegar} />}
-        {vista === 'lecturas' && (esAdmin || esLecturista) && <RegistroLecturas />}
-        {vista === 'cobranza' && (esAdmin || esCaja) && <Cobranza />}
-        {vista === 'clientes' && esAdmin && <Clientes />}
-        {vista === 'gastos' && esAdmin && <GastosCierres />}
-        {vista === 'ajustes' && esAdmin && <AdminAjustes />}
-      </main>
-    </div>
-  )
-}
+      {/* Sidebar: flotante encima de todo en móvil, fijo a la izquierda en PC */}
+      <aside
+        className={`${
+          mobileMenuOpen ? 'fixed inset-y-0 left-0 z-50 flex' : 'hidden'
+        } md:static md:flex md:flex-col flex-col w-64 max-w-[82vw] bg-stone-900 text-stone-100 md:min-h-screen p-4 shrink-0 shadow-2xl md:shadow-none print:hidden`}
+      >
+        <div className="flex items-center justify-between mb-8 px-2 pt-2">
+          <div>
+            <h1 className="font-serif text-2xl font-bold tracking-wide text-white">Daiellas</h1>
+            <p className="text-xs text-stone-400">Control de Atelier</p>
+          </div>
+          <button
+            onClick={() => setMobileMenuOpen(false)}
+            className="md:hidden text-stone-400 hover:text-white p-1"
+            aria-label="Cerrar menú"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
 
-export default App
+        <nav className="space-y-1 flex-1 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium
